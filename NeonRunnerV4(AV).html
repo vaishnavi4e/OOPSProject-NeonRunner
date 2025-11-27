@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Runner: Protocol Infinite</title>
+    <style>
+        :root {
+            --bg-color: #050505;
+            --text-color: #00ff41; 
+            --ui-bg: rgba(0, 20, 0, 0.8);
+            --font-family: 'Courier New', Courier, monospace;
+        }
+
+        /* THEMES */
+        body.theme-neon {
+            --bg-color: #050505;
+            --text-color: #00ff41;
+            background-color: #050505;
+        }
+        body.theme-neon::after {
+            content: " "; display: block; position: absolute; top: 0; left: 0; bottom: 0; right: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), 
+                        linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+            z-index: 2; background-size: 100% 2px, 3px 100%; pointer-events: none;
+        }
+        body.theme-space {
+            --bg-color: #0b001a;
+            --text-color: #e0e0e0;
+            background: radial-gradient(circle at center, #1a0b2e 0%, #000000 100%);
+        }
+        body.theme-water {
+            --bg-color: #001e36;
+            --text-color: #aefeff;
+            background: linear-gradient(180deg, #006994 0%, #001e36 100%);
+        }
+
+        body {
+            color: var(--text-color);
+            font-family: var(--font-family);
+            margin: 0; padding: 0; overflow: hidden;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            height: 100vh; user-select: none;
+            transition: background 0.5s;
+        }
+
+        #game-container {
+            position: relative; width: 100%; max-width: 800px;
+            border: 2px solid var(--text-color);
+            box-shadow: 0 0 20px var(--text-color);
+            background-color: rgba(0,0,0,0.3);
+        }
+
+        canvas { display: block; width: 100%; }
+
+        #ui-layer {
+            position: absolute; top: 10px; left: 10px; right: 10px;
+            display: flex; justify-content: space-between;
+            font-size: 1.2rem; font-weight: bold;
+            z-index: 3; text-shadow: 0 0 5px var(--text-color);
+        }
+
+        #mute-btn {
+            pointer-events: auto; cursor: pointer;
+            background: none; border: 1px solid var(--text-color);
+            color: var(--text-color); padding: 2px 8px; font-size: 1rem;
+        }
+
+        #start-screen, #game-over-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9);
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            z-index: 10; text-align: center;
+        }
+        
+        .hidden { display: none !important; }
+        h1 { font-size: 2.5rem; margin-bottom: 0.5rem; text-shadow: 0px 0px 10px currentColor; }
+        p { font-size: 1.1rem; margin: 0.5rem; color: #fff; }
+        .btn-group { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; justify-content: center; }
+
+        button {
+            background: rgba(0,0,0,0.5); border: 2px solid var(--text-color);
+            color: var(--text-color); padding: 10px 20px;
+            font-family: inherit; font-size: 1.2rem;
+            cursor: pointer; transition: 0.2s; min-width: 120px;
+        }
+        button:hover { background: var(--text-color); color: #000; transform: scale(1.05); }
+
+        #touch-up, #touch-down { position: absolute; left: 0; right: 0; height: 50%; z-index: 5; }
+        #touch-up { top: 0; }
+        #touch-down { bottom: 0; }
+    </style>
+</head>
+<body class="theme-neon">
+
+    <div id="game-container">
+        <div id="ui-layer">
+            <div>SCORE: <span id="score-el">0</span></div>
+            <div>
+                <span id="speed-el">100%</span>
+                <button id="mute-btn" onclick="audioSys.toggleMute()">🔊</button>
+            </div>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+
+        <!-- Start Screen -->
+        <div id="start-screen">
+            <h1>NEON RUNNER</h1>
+            <p>SELECT PROTOCOL:</p>
+            <div class="btn-group">
+                <button onclick="game.setTheme('neon'); game.start()">ORIGINAL</button>
+            </div>
+            <p style="margin-top: 30px;">- OR SELECT MAP -</p>
+            <div class="btn-group">
+                <button onclick="game.setTheme('space'); game.start()">SPACE</button>
+                <button onclick="game.setTheme('water'); game.start()">WATER</button>
+            </div>
+            <p style="margin-top: 20px; font-size: 0.8rem; opacity: 0.7;">Controls: Arrows / W-S / Tap</p>
+        </div>
+
+        <!-- Game Over Screen -->
+        <div id="game-over-screen" class="hidden">
+            <h1>GAME OVER</h1>
+            <p>FINAL SCORE: <span id="final-score">0</span></p>
+            <button onclick="game.reset()">MAIN MENU</button>
+            <button onclick="game.restart()">TRY AGAIN</button>
+        </div>
+
+        <div id="touch-up"></div>
+        <div id="touch-down"></div>
+    </div>
+
+<script>
+// --- CONFIGURATION & THEMES ---
+const CONFIG = {
+    LANE_COUNT: 5, LANE_HEIGHT: 60, PLAYER_X: 50, BASE_SPEED: 5, SPAWN_RATE: 60
+};
+
+const THEMES = {
+    neon: {
+        name: 'neon',
+        colors: { player: '#00ffff', obstacle: '#ff0055', coin: '#ffff00', shield: '#0088ff', particle: '#ffffff' },
+        audio: { wave: 'sawtooth', filter: 2000, decay: 0.1 } // Aggressive
+    },
+    space: {
+        name: 'space',
+        colors: { player: '#dddddd', obstacle: '#888888', coin: '#00ff00', shield: '#00ffff', particle: '#ffffaa' },
+        audio: { wave: 'square', filter: 1500, decay: 0.2 } // 8-bit
+    },
+    water: {
+        name: 'water',
+        colors: { player: '#ffcc00', obstacle: '#ff4444', coin: '#aefeff', shield: '#ffffff', particle: '#88ccff' },
+        audio: { wave: 'triangle', filter: 400, decay: 0.3 } // Muffled
+    }
+};
+
+// --- AUDIO SYSTEM (Web Audio API) ---
+class AudioSystem {
+    constructor() {
+        this.ctx = null;
+        this.isPlaying = false;
+        this.isMuted = false;
+        this.tempo = 140; 
+        this.noteIndex = 0;
+        this.nextNoteTime = 0;
+        this.timerID = null;
+        this.currentTheme = THEMES.neon;
+        
+        // Bassline sequence (midi notes approx)
+        this.sequence = [110, 110, 0, 110,  130, 130, 0, 130,  98, 98, 0, 98,  146, 146, 0, 146]; 
+    }
+
+    init() {
+        if (!this.ctx) {
+            this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+    }
+
+    start(theme) {
+        this.currentTheme = theme;
+        this.init();
+        if (this.isPlaying) return;
+        this.isPlaying = true;
+        this.noteIndex = 0;
+        this.nextNoteTime = this.ctx.currentTime;
+        this.scheduler();
+    }
+
+    stop() {
+        this.isPlaying = false;
+        clearTimeout(this.timerID);
+    }
+
+    toggleMute() {
+        this.isMuted = !this.isMuted;
+        const btn = document.getElementById('mute-btn');
+        btn.innerHTML = this.isMuted ? '🔇' : '🔊';
+    }
+
+    scheduler() {
+        if (!this.isPlaying) return;
+        // Schedule ahead
+        while (this.nextNoteTime < this.ctx.currentTime + 0.1) {
+            this.playNote(this.nextNoteTime);
+            this.nextNoteTime += (60 / this.tempo) / 4; // 16th notes
+        }
+        this.timerID = setTimeout(() => this.scheduler(), 25);
+    }
+
+    playNote(time) {
+        if (this.isMuted) return;
+
+        const freq = this.sequence[this.noteIndex % this.sequence.length];
+        this.noteIndex++;
+
+        if (freq <= 0) return; // Rest
+
+        // Create Oscillator
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        const filter = this.ctx.createBiquadFilter();
+
+        // Apply Theme Settings
+        osc.type = this.currentTheme.audio.wave;
+        filter.type = 'lowpass';
+        filter.frequency.value = this.currentTheme.audio.filter;
+
+        // Wiring
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        // Envelope (ADSR-ish)
+        osc.frequency.setValueAtTime(freq, time);
+        // Slide effect for space
+        if(this.currentTheme.name === 'space') osc.frequency.linearRampToValueAtTime(freq - 10, time + 0.1);
+
+        const volume = 0.1; 
+        gain.gain.setValueAtTime(volume, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + this.currentTheme.audio.decay);
+
+        osc.start(time);
+        osc.stop(time + this.currentTheme.audio.decay);
+    }
+
+    playSFX(type) {
+        if (this.isMuted || !this.ctx) return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        if (type === 'jump') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(400, t);
+            osc.frequency.exponentialRampToValueAtTime(600, t + 0.1);
+            gain.gain.setValueAtTime(0.1, t);
+            gain.gain.linearRampToValueAtTime(0, t + 0.1);
+            osc.start(t);
+            osc.stop(t + 0.1);
+        } else if (type === 'coin') {
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(1200, t);
+            osc.frequency.setValueAtTime(1600, t + 0.05);
+            gain.gain.setValueAtTime(0.05, t);
+            gain.gain.linearRampToValueAtTime(0, t + 0.1);
+            osc.start(t);
+            osc.stop(t + 0.1);
+        } else if (type === 'crash') {
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(100, t);
+            osc.frequency.exponentialRampToValueAtTime(10, t + 0.3);
+            gain.gain.setValueAtTime(0.2, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+            osc.start(t);
+            osc.stop(t + 0.3);
+        }
+    }
+}
+
+const audioSys = new AudioSystem();
+
+// --- BASE CLASS: Entity ---
+class Entity {
+    constructor(x, y, width, height, color, speed) {
+        this.x = x; this.y = y; this.width = width; this.height = height;
+        this.color = color; this.speed = speed; this.markedForDeletion = false;
+    }
+    update() {
+        this.x -= this.speed;
+        if (this.x + this.width < 0) this.markedForDeletion = true;
+    }
+    draw(ctx, theme) { ctx.fillStyle = this.color; ctx.fillRect(this.x, this.y, this.width, this.height); }
+    getBounds() { return { left: this.x, right: this.x + this.width, top: this.y, bottom: this.y + this.height }; }
+}
+
+// --- CLASS: Player ---
+class Player extends Entity {
+    constructor(laneHeight, laneCount, theme) {
+        const size = 40; const startLane = Math.floor(laneCount / 2);
+        super(CONFIG.PLAYER_X, startLane * laneHeight + (laneHeight - size)/2, size, size, theme.colors.player, 0);
+        this.laneHeight = laneHeight; this.laneCount = laneCount; this.currentLane = startLane;
+        this.targetY = this.y; this.hasShield = false; this.pulse = 0;
+    }
+    changeLane(dir) {
+        this.currentLane += dir;
+        if (this.currentLane < 0) this.currentLane = 0;
+        if (this.currentLane >= this.laneCount) this.currentLane = this.laneCount - 1;
+        this.targetY = this.currentLane * this.laneHeight + (this.laneHeight - this.height)/2;
+        game.spawnParticles(this.x, this.y + this.height/2, 8, this.color);
+        audioSys.playSFX('jump');
+    }
+    activateShield() { this.hasShield = true; }
+    breakShield() { this.hasShield = false; audioSys.playSFX('crash'); }
+    update() { this.y += (this.targetY - this.y) * 0.2; this.pulse += 0.1; }
+    draw(ctx, theme) {
+        ctx.save(); ctx.translate(this.x + this.width/2, this.y + this.height/2);
+        if (this.hasShield) {
+            ctx.strokeStyle = theme.colors.shield; ctx.lineWidth = 3; ctx.shadowColor = theme.colors.shield; ctx.shadowBlur = 10;
+            ctx.beginPath(); ctx.arc(0, 0, this.width * 0.8, 0, Math.PI * 2); ctx.stroke(); ctx.shadowBlur = 0;
+        }
+        ctx.fillStyle = this.color;
+        if (theme.name === 'neon') {
+            ctx.shadowBlur = 15; ctx.shadowColor = this.color;
+            ctx.beginPath(); ctx.moveTo(this.width/2, 0); ctx.lineTo(-this.width/2, -this.height/2);
+            ctx.lineTo(-this.width/2 + 10, 0); ctx.lineTo(-this.width/2, this.height/2); ctx.fill();
+        } else if (theme.name === 'space') {
+            ctx.beginPath(); ctx.ellipse(0, 0, this.width/2, this.height/4, 0, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#999'; ctx.beginPath(); ctx.moveTo(-10, -5); ctx.lineTo(-20, -15); ctx.lineTo(-5, -5); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(-10, 5); ctx.lineTo(-20, 15); ctx.lineTo(-5, 5); ctx.fill();
+            ctx.fillStyle = '#00ccff'; ctx.beginPath(); ctx.arc(5, -2, 4, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#ffaa00'; ctx.beginPath(); ctx.moveTo(-20, 0); ctx.lineTo(-35 - Math.sin(this.pulse)*5, 0); ctx.stroke();
+        } else if (theme.name === 'water') {
+            ctx.fillStyle = theme.colors.player; ctx.beginPath(); ctx.ellipse(0, 0, this.width/2, this.height/3, 0, 0, Math.PI*2); ctx.fill();
+            ctx.fillRect(-5, -15, 4, 10); ctx.fillRect(-5, -15, 10, 4); ctx.fillStyle = '#aaa'; ctx.fillRect(-22, -5, 4, 10);
+            ctx.fillStyle = '#aefeff'; ctx.beginPath(); ctx.arc(5, 0, 5, 0, Math.PI*2); ctx.fill();
+        }
+        ctx.restore();
+    }
+}
+
+// --- CLASS: Obstacle ---
+class Obstacle extends Entity {
+    constructor(lane, laneHeight, speed, canvasWidth, theme) {
+        const size = 45; super(canvasWidth + 50, lane * laneHeight + (laneHeight - size)/2, size, size, theme.colors.obstacle, speed);
+        this.rotation = 0; this.rotationSpeed = (Math.random() - 0.5) * 0.1;
+    }
+    update() { super.update(); this.rotation += this.rotationSpeed; }
+    draw(ctx, theme) {
+        ctx.save(); ctx.translate(this.x + this.width/2, this.y + this.height/2); ctx.rotate(this.rotation);
+        ctx.fillStyle = this.color; ctx.strokeStyle = this.color;
+        if (theme.name === 'neon') {
+            ctx.lineWidth = 3; ctx.strokeRect(-this.width/2, -this.height/2, this.width, this.height);
+            ctx.beginPath(); ctx.moveTo(-this.width/2, -this.height/2); ctx.lineTo(this.width/2, this.height/2);
+            ctx.moveTo(this.width/2, -this.height/2); ctx.lineTo(-this.width/2, this.height/2); ctx.stroke();
+        } else if (theme.name === 'space') {
+            ctx.fillStyle = '#777'; ctx.beginPath(); const r = this.width/2; ctx.moveTo(r, 0);
+            for(let i=1; i<8; i++) { const a = (i/8)*Math.PI*2; const rad = r*(0.7+Math.random()*0.4); ctx.lineTo(Math.cos(a)*rad, Math.sin(a)*rad); }
+            ctx.closePath(); ctx.fill(); ctx.fillStyle = '#555'; ctx.beginPath(); ctx.arc(-5, -5, 4, 0, Math.PI*2); ctx.fill();
+        } else if (theme.name === 'water') {
+            ctx.fillStyle = theme.colors.obstacle; ctx.beginPath(); ctx.ellipse(0, 0, this.width/2, this.height/3, 0, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(25, -10); ctx.lineTo(25, 10); ctx.fill();
+            ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(-15, 5); ctx.lineTo(-10, 0); ctx.lineTo(-5, 5); ctx.fill();
+            ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(-10, -5, 3, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(-11, -5, 1, 0, Math.PI*2); ctx.fill();
+        }
+        ctx.restore();
+    }
+}
+
+// --- CLASS: Coin ---
+class Coin extends Entity {
+    constructor(lane, laneHeight, speed, canvasWidth, theme) {
+        const size = 30; super(canvasWidth + 50, lane * laneHeight + (laneHeight - size)/2, size, size, theme.colors.coin, speed);
+        this.wobble = 0;
+    }
+    update() { super.update(); this.wobble += 0.1; }
+    draw(ctx, theme) {
+        const yOff = Math.sin(this.wobble) * 5;
+        ctx.save(); ctx.translate(this.x + this.width/2, this.y + this.height/2 + yOff);
+        if (theme.name === 'neon') {
+            ctx.fillStyle = this.color; ctx.shadowBlur = 10; ctx.shadowColor = this.color;
+            ctx.font = "24px monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("*", 0, 0);
+        } else if (theme.name === 'space') {
+            ctx.fillStyle = '#444'; ctx.fillRect(-10, -15, 20, 30); ctx.fillStyle = '#00ff00'; ctx.fillRect(-8, -8, 16, 20);
+            ctx.fillStyle = '#aaa'; ctx.fillRect(-5, -18, 10, 3);
+        } else if (theme.name === 'water') {
+            ctx.strokeStyle = '#aefeff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0,0, 10, 0, Math.PI*2); ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(-4, -4, 2, 0, Math.PI*2); ctx.fill();
+        }
+        ctx.restore();
+    }
+}
+
+// --- CLASS: ShieldItem ---
+class ShieldItem extends Entity {
+    constructor(lane, laneHeight, speed, canvasWidth, theme) {
+        const size = 30; super(canvasWidth + 50, lane * laneHeight + (laneHeight - size)/2, size, size, theme.colors.shield, speed);
+        this.wobble = 0;
+    }
+    update() { super.update(); this.wobble += 0.15; }
+    draw(ctx, theme) {
+        const scale = 1 + Math.sin(this.wobble) * 0.1;
+        ctx.save(); ctx.translate(this.x + this.width/2, this.y + this.height/2); ctx.scale(scale, scale);
+        ctx.shadowBlur = 15; ctx.shadowColor = this.color; ctx.strokeStyle = this.color; ctx.lineWidth = 2;
+        ctx.fillStyle = this.color; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.font = "bold 20px monospace"; ctx.fillText("S", 0, 1);
+        ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI*2); ctx.stroke();
+        ctx.restore();
+    }
+}
+
+// --- CLASS: Particle ---
+class Particle {
+    constructor(x, y, color) {
+        this.x = x; this.y = y; this.color = color; this.size = Math.random()*3+1;
+        this.speedX = Math.random()*-3-1; this.speedY = (Math.random()-0.5)*3; this.life = 1.0; this.decay = Math.random()*0.03+0.01;
+    }
+    update() { this.x += this.speedX; this.y += this.speedY; this.life -= this.decay; }
+    draw(ctx) { ctx.globalAlpha = this.life; ctx.fillStyle = this.color; ctx.fillRect(this.x, this.y, this.size, this.size); ctx.globalAlpha = 1.0; }
+}
+
+// --- GAME ENGINE ---
+class Game {
+    constructor() {
+        this.canvas = document.getElementById('gameCanvas'); this.ctx = this.canvas.getContext('2d');
+        this.scoreEl = document.getElementById('score-el'); this.speedEl = document.getElementById('speed-el');
+        this.theme = THEMES.neon; this.resize(); window.addEventListener('resize', () => this.resize());
+        this.isRunning = false; this.lastTime = 0; this.spawnTimer = 0; this.gameSpeed = CONFIG.BASE_SPEED;
+        this.entities = []; this.particles = []; this.stars = []; this.bubbles = []; this.player = null; this.score = 0;
+        this.setupInputs(); this.generateBackgroundElements();
+    }
+    setTheme(themeName) { this.theme = THEMES[themeName]; document.body.className = `theme-${themeName}`; this.generateBackgroundElements(); }
+    resize() { const p = this.canvas.parentElement; this.canvas.width = p.clientWidth; this.canvas.height = CONFIG.LANE_COUNT * CONFIG.LANE_HEIGHT; }
+    generateBackgroundElements() {
+        this.stars = []; this.bubbles = [];
+        if (this.theme.name === 'space') for(let i=0;i<50;i++) this.stars.push({x:Math.random()*this.canvas.width, y:Math.random()*this.canvas.height, size:Math.random()*2, speed:Math.random()*0.5+0.1});
+        else if (this.theme.name === 'water') for(let i=0;i<20;i++) this.bubbles.push({x:Math.random()*this.canvas.width, y:this.canvas.height+Math.random()*100, size:Math.random()*5+2, speed:Math.random()*1+0.5});
+    }
+    updateBackground() {
+        if (this.theme.name === 'space') this.stars.forEach(s => { s.x -= s.speed; if(s.x<0) s.x = this.canvas.width; });
+        else if (this.theme.name === 'water') this.bubbles.forEach(b => { b.y -= b.speed; if(b.y<-10) {b.y=this.canvas.height+10; b.x=Math.random()*this.canvas.width;} });
+    }
+    drawBackground() {
+        this.ctx.clearRect(0,0, this.canvas.width, this.canvas.height);
+        if (this.theme.name === 'space') { this.ctx.fillStyle="#fff"; this.stars.forEach(s=>{this.ctx.globalAlpha=Math.random()*0.5+0.3;this.ctx.fillRect(s.x,s.y,s.size,s.size);}); this.ctx.globalAlpha=1.0; }
+        else if (this.theme.name === 'water') { this.ctx.fillStyle="rgba(255,255,255,0.1)"; this.bubbles.forEach(b=>{this.ctx.beginPath();this.ctx.arc(b.x,b.y,b.size,0,Math.PI*2);this.ctx.fill();}); }
+        if (this.theme.name === 'neon') { this.ctx.strokeStyle="#111"; this.ctx.lineWidth=1; for(let i=0;i<=CONFIG.LANE_COUNT;i++){let y=i*CONFIG.LANE_HEIGHT;this.ctx.beginPath();this.ctx.moveTo(0,y);this.ctx.lineTo(this.canvas.width,y);this.ctx.stroke();} }
+    }
+    setupInputs() {
+        window.addEventListener('keydown', (e) => { if(!this.isRunning) return; if(['ArrowUp','w'].includes(e.key)) this.player.changeLane(-1); if(['ArrowDown','s'].includes(e.key)) this.player.changeLane(1); });
+        document.getElementById('touch-up').addEventListener('click', ()=>this.isRunning && this.player.changeLane(-1));
+        document.getElementById('touch-down').addEventListener('click', ()=>this.isRunning && this.player.changeLane(1));
+    }
+    start() {
+        document.getElementById('start-screen').classList.add('hidden'); document.getElementById('game-over-screen').classList.add('hidden');
+        this.player = new Player(CONFIG.LANE_HEIGHT, CONFIG.LANE_COUNT, this.theme);
+        this.entities = []; this.particles = []; this.score = 0; this.gameSpeed = CONFIG.BASE_SPEED; this.isRunning = true;
+        audioSys.start(this.theme); // Start Music
+        requestAnimationFrame((ts) => this.loop(ts));
+    }
+    restart() { this.start(); }
+    reset() { document.getElementById('game-over-screen').classList.add('hidden'); document.getElementById('start-screen').classList.remove('hidden'); this.isRunning = false; audioSys.stop(); }
+    gameOver() {
+        this.isRunning = false; audioSys.playSFX('crash'); audioSys.stop();
+        document.getElementById('final-score').innerText = Math.floor(this.score); document.getElementById('game-over-screen').classList.remove('hidden');
+    }
+    spawnParticles(x, y, count, color) { for(let i=0;i<count;i++) this.particles.push(new Particle(x, y, color)); }
+    spawnEntity() {
+        const lane = Math.floor(Math.random()*CONFIG.LANE_COUNT); const roll = Math.random();
+        if(roll<0.10) this.entities.push(new ShieldItem(lane, CONFIG.LANE_HEIGHT, this.gameSpeed, this.canvas.width, this.theme));
+        else if(roll<0.30) this.entities.push(new Coin(lane, CONFIG.LANE_HEIGHT, this.gameSpeed, this.canvas.width, this.theme));
+        else this.entities.push(new Obstacle(lane, CONFIG.LANE_HEIGHT, this.gameSpeed, this.canvas.width, this.theme));
+    }
+    checkCollisions() {
+        const pb = this.player.getBounds(); const hb = {left:pb.left+10, right:pb.right-10, top:pb.top+10, bottom:pb.bottom-10};
+        for(let i=this.entities.length-1; i>=0; i--) {
+            const ent = this.entities[i]; const eb = ent.getBounds();
+            if(hb.left<eb.right && hb.right>eb.left && hb.top<eb.bottom && hb.bottom>eb.top) {
+                if(ent instanceof Coin) { this.score+=100; this.spawnParticles(ent.x,ent.y,15,ent.color); ent.markedForDeletion=true; audioSys.playSFX('coin'); }
+                else if(ent instanceof ShieldItem) { this.player.activateShield(); this.score+=50; this.spawnParticles(ent.x,ent.y,20,ent.color); ent.markedForDeletion=true; audioSys.playSFX('coin'); }
+                else if(ent instanceof Obstacle) {
+                    if(this.player.hasShield) { this.player.breakShield(); this.spawnParticles(ent.x,ent.y,30,this.theme.colors.shield); ent.markedForDeletion=true; }
+                    else { this.spawnParticles(this.player.x,this.player.y,50,this.theme.colors.player); this.gameOver(); }
+                }
+            }
+        }
+    }
+    loop(ts) {
+        if(!this.isRunning) return;
+        const dt = ts - this.lastTime; this.lastTime = ts;
+        this.updateBackground(); this.drawBackground();
+        this.spawnTimer++; if(this.spawnTimer > CONFIG.SPAWN_RATE - (this.gameSpeed*2)) { this.spawnEntity(); this.spawnTimer = 0; }
+        this.gameSpeed += 0.002; this.score += 0.1;
+        this.entities.forEach(ent => { ent.speed = this.gameSpeed; ent.update(); ent.draw(this.ctx, this.theme); });
+        this.entities = this.entities.filter(e => !e.markedForDeletion);
+        this.particles.forEach(p => { p.update(); p.draw(this.ctx); }); this.particles = this.particles.filter(p => p.life > 0);
+        this.player.update(); this.player.draw(this.ctx, this.theme);
+        this.checkCollisions();
+        this.scoreEl.innerText = Math.floor(this.score); this.speedEl.innerText = Math.floor((this.gameSpeed/CONFIG.BASE_SPEED)*100) + "%";
+        requestAnimationFrame((t) => this.loop(t));
+    }
+}
+
+const game = new Game();
+</script>
+</body>
+</html>
